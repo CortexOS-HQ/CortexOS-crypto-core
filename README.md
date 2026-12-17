@@ -7,6 +7,8 @@
 
 # CortexOS Cryptographic Core
 
+> **This is the iOS source.** Swift, verbatim from the iOS app. Android is a separate Kotlin implementation of the same scheme, not published here. The two are verified identical where it matters — key derivation — by the [golden vector](#independent-verification-golden-vector) below. Local verification details are platform-specific; the [whitepaper](https://cortexos.app/whitepaper) covers both.
+
 This repository contains the cryptographic layer of [CortexOS](https://cortexos.app) — the code that handles key derivation, encryption, recovery phrase management, and zero-knowledge vault operations.
 
 The full app is proprietary. This subset is published so users and security researchers can verify that the encryption claims in our [whitepaper](https://cortexos.app/whitepaper) match the actual implementation.
@@ -18,7 +20,7 @@ The full app is proprietary. This subset is published so users and security rese
 | File | Purpose |
 |------|---------|
 | **KeyDerivation.swift** | Argon2id key derivation (t=3, m=64MB, p=4). v3 scheme: a 32-byte per-user vault salt is mixed into ALL derived values (accountId, encryptionKey, authToken), plus a phrase-only lookupId (lightweight profile) and a saltKey that encrypts the vault salt at rest on the server. Includes SaltManager: fetch/decrypt distinguishes wrong-phrase from network failure so keys are never derived against a wrong salt. |
-| **RecoveryPhraseManager.swift** | BIP39-compliant 6-word + 4-digit PIN recovery phrase. Generation, validation, challenge verification, and cross-platform hashing (SHA-256). |
+| **RecoveryPhraseManager.swift** | BIP39-compliant 6-word + 4-digit PIN recovery phrase. Generation, validation, and local challenge verification. Verification data is stored in the iOS Keychain and never transmitted. |
 | **EncryptionManager.swift** | AES-256-GCM encryption/decryption with thread-safe initialization. Two-key model: the phrase-derived master key wraps the portable vault; a separate device-local at-rest key (iOS Keychain) encrypts local columns and never leaves the device. |
 | **VaultManager.swift** | Zero-knowledge encrypted backup/restore (blob format v5, key scheme v3). Server never sees plaintext. Includes the v2 to v3 migration path with a half-migration guard (an account is never stamped v3 while any entry failed re-key), a clobber guard on uploads, and full account deletion. |
 
@@ -101,9 +103,9 @@ The server stores the salt but cannot use it — the salt is meaningless without
 - **Entropy:** 6 words × 11 bits = ~66 bits + ~13 bits (PIN) ≈ 79 bits
 - **Combinations:** ~7.2 × 10²³
 - **Challenge:** Login requires 2 random words (by position) + PIN — not the full phrase
-- **Hashing:** Word hashes use `SHA-256("position:word")`, PIN uses `SHA-256("cortexos:pin:XXXX")` with optional per-user salt
+- **Verification data:** derived values only, never the phrase or PIN itself. Held in the iOS Keychain on iOS and in Keystore-backed encrypted preferences on Android. Local to the device; never transmitted.
 
-The recovery phrase is generated on-device and never transmitted to any server. Word and PIN hashes are stored in the iOS Keychain for local verification.
+The recovery phrase is generated on-device and never transmitted to any server. The exact verifier construction is platform-specific and is documented in the [whitepaper](https://cortexos.app/whitepaper) rather than here, since it is local-only and carries no interoperability requirement.
 
 ## What's NOT Here
 
@@ -128,13 +130,7 @@ KeyDerivation.runCrossPlatformTests()
 // Must match Android EXACTLY
 ```
 
-`RecoveryPhraseManager` also includes cross-platform hash verification:
-
-```
-RecoveryPhraseManager.runCrossPlatformTests()
-// Outputs word hashes, PIN hash (with and without salt)
-// Must match Android EXACTLY
-```
+Key derivation is the only layer that must agree across platforms — it is what lets the same phrase open the same vault on either OS. Recovery-phrase verification runs entirely on-device against local storage, so it is not part of the interoperability contract and the two platforms do not have to, and do not, implement it identically.
 
 ## License
 
@@ -147,9 +143,11 @@ MIT — see [LICENSE](LICENSE).
 - **Whitepaper:** [cortexos.app/whitepaper](https://cortexos.app/whitepaper)
 - **Product Hunt:** [producthunt.com/@cortexos](https://www.producthunt.com/@cortexos)
 
-## Version parity
+## Scope and versions
 
-The code in this repository matches the shipping apps: **iOS v1.7.0 and Android v1.5.0** (both live). When the crypto layer changes in a release, this repository is updated alongside it. RecoveryPhraseManager, KeyDerivation, EncryptionManager, and VaultManager are copied verbatim from the iOS source tree.
+These files are the iOS source as shipped in **iOS v1.7.0**. The current Android release is **v1.6.3**; its Kotlin crypto layer is not mirrored in this repository, so do not read these files as a description of the Android app. Key derivation and the vault blob format are identical on both (verify below). When the shared scheme changes, this repository is updated alongside the release.
+
+Last reviewed against both shipping apps: **December 2026**.
 
 ## Independent verification (golden vector)
 
